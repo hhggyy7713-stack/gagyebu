@@ -430,6 +430,15 @@ function parseMsg(raw) {
     t = t.replace(tsm[0], '\n').trim();
     if (!t) return null;
   }
+  // 내가 붙인 이름 한 줄 ("내용: 팀 점심") → 목록에 이 이름으로 표시
+  const tl = t.match(/^\s*(?:내용|이름)\s*[:：]\s*(.*)$/m);
+  if (tl) { r.title = tl[1].trim(); t = t.replace(tl[0], '\n').trim(); if (!t) return null; }
+  // 빠른 입력 단축어: "직접입력|금액|내용|결제수단"
+  if (/^(?:직접입력|빠른입력)\s*\|/.test(t)) {
+    const [, a, m, c] = t.split('|');
+    r.src = 'quick'; r.amt = num(a) || null; r.title = (m || '').trim() || r.title || ''; r.merchant = r.title || '직접 입력'; r.card = (c || '').trim();
+    return r;
+  }
   // 애플페이(지갑) 자동화: "애플페이|금액|가맹점|카드"
   if (/^애플페이\s*\|/.test(t)) {
     const [, a, m, c] = t.split('|');
@@ -517,11 +526,24 @@ function ingest(raw) {
   if (p.skip) { ingest.skipped = (ingest.skipped || 0) + 1; return null; }
   // 같은 결제가 토스와 카드사 앱에서 두 번 알려 오는 경우: 금액이 같고 사용처가 비슷하고 5분 안이면 한 번만
   const pd = parseDT(p.date), pk = mkey(p.merchant), sign = p.cancel ? -1 : 1;
+  // 빠른 입력과 실제 결제 알림이 같은 결제면(금액 같고 30분 안) 하나로 합치기
+  const WIN = 30 * 6e4, near = x => x.src !== 'fixed' && x.amt === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= WIN;
+  if (p.amt && p.src === 'quick') {
+    const real = S.tx.find(x => near(x) && x.src !== 'quick');
+    if (real) { if (p.title && !real.title) real.title = p.title; ingest.dups = (ingest.dups || 0) + 1; return null; }
+  } else if (p.amt) {
+    const q = S.tx.find(x => near(x) && x.src === 'quick');
+    if (q) {
+      q.merchant = p.merchant; q.card = q.card || p.card; q.src = p.src;
+      if (!q.cat) { const g = suggest(p.merchant); if (g) { q.cat = g.cat; q.sub = g.sub; q.why = g.why; } }
+      ingest.dups = (ingest.dups || 0) + 1; return null;
+    }
+  }
   const dup = S.tx.find(x => x.src !== 'fixed' && x.amt === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= 5 * 6e4 &&
     (mkey(x.merchant) === pk || (pk.length >= 2 && mkey(x.merchant).includes(pk)) || (mkey(x.merchant).length >= 2 && pk.includes(mkey(x.merchant))) || x.merchant === '결제' || p.merchant === '결제'));
   if (dup) { if ((!dup.card || dup.card === '토스카드') && p.card) dup.card = p.card; ingest.dups = (ingest.dups || 0) + 1; return null; }
   const sg = suggest(p.merchant);
-  const t = { id: uid(), date: p.date, amt: (p.amt || 0) * (p.cancel ? -1 : 1), merchant: p.merchant, card: p.card, inst: p.inst, memo: p.memo || '',
+  const t = { id: uid(), date: p.date, amt: (p.amt || 0) * (p.cancel ? -1 : 1), merchant: p.merchant, title: p.title || '', card: p.card, inst: p.inst || 0, memo: p.memo || '',
     cat: sg ? sg.cat : null, sub: sg ? sg.sub : null, why: sg ? sg.why : '', fixedId: sg ? sg.fixedId || null : null, src: p.src, confirmed: false, needAmt: !p.amt };
   if (p.cancel) {
     const orig = [...S.tx].reverse().find(x => x.amt === p.amt && mkey(x.merchant) === mkey(p.merchant));
@@ -873,11 +895,11 @@ function act(a, el) {
 function vList() {
   let txs = txIn(cur).sort((a, b) => a.date < b.date ? 1 : -1);
   const q = ui.q.trim().toUpperCase();
-  if (q) txs = txs.filter(t => (t.merchant + ' ' + (t.memo || '') + ' ' + catName(t.cat) + ' ' + subName(t.cat, t.sub) + ' ' + (t.card || '')).toUpperCase().includes(q));
+  if (q) txs = txs.filter(t => (t.merchant + ' ' + (t.title || '') + ' ' + (t.memo || '') + ' ' + catName(t.cat) + ' ' + subName(t.cat, t.sub) + ' ' + (t.card || '')).toUpperCase().includes(q));
   if (ui.fcat) txs = txs.filter(t => (t.cat || '_none') === ui.fcat);
   let h = `<div class="row between"><div class="seg-ctl"><button data-mode="list" class="${ui.listMode === 'list' ? 'on' : ''}">목록</button><button data-mode="cal" class="${ui.listMode === 'cal' ? 'on' : ''}">달력</button></div><span class="muted num" style="font-size:13px">${txs.length}건 · ${won(sum(txs))}</span></div>`;
   if (ui.listMode === 'cal') h += `<section class="card">${calendar(cur)}</section>`;
-  else h += `<input class="search" id="q" type="search" placeholder="사용처, 메모, 카드 검색" value="${esc(ui.q)}"><div class="hscroll" id="fc"><button class="chip sm ${!ui.fcat ? 'on' : ''}" data-fc="">전체</button>${S.cats.map(c => `<button class="chip sm ${ui.fcat === c.id ? 'on' : ''}" data-fc="${c.id}" style="--c:${catColor(c.id)}"><span class="sw" style="background:${catColor(c.id)}"></span>${esc(c.name)}</button>`).join('')}</div>`;
+  else h += `<input class="search" id="q" type="search" placeholder="내용, 사용처, 카드 검색" value="${esc(ui.q)}"><div class="hscroll" id="fc"><button class="chip sm ${!ui.fcat ? 'on' : ''}" data-fc="">전체</button>${S.cats.map(c => `<button class="chip sm ${ui.fcat === c.id ? 'on' : ''}" data-fc="${c.id}" style="--c:${catColor(c.id)}"><span class="sw" style="background:${catColor(c.id)}"></span>${esc(c.name)}</button>`).join('')}</div>`;
   if (ui.day) { txs = txs.filter(t => t.date.slice(0, 10) === ui.day); h += `<div class="row between"><b>${+ui.day.slice(5, 7)}월 ${+ui.day.slice(8)}일</b><button class="link" data-clrday>전체 보기</button></div>`; }
   if (!txs.length) return h + `<div class="card empty"><h3>내역이 없어요</h3><p>${q || ui.fcat || ui.day ? '조건에 맞는 결제가 없어요.' : '이 기간에는 기록된 결제가 없어요.'}</p></div>`;
   const byDay = {}; txs.forEach(t => (byDay[t.date.slice(0, 10)] = byDay[t.date.slice(0, 10)] || []).push(t));
@@ -891,7 +913,7 @@ function txRow(t) {
   if (t.fixedId) tags.push(`<span class="pill acc">${(S.fixed.find(f => f.id === t.fixedId) || {}).kind === 'sub' ? '구독' : '고정'}</span>`);
   if (t.inst > 1) tags.push(`<span class="pill">${t.inst}개월</span>`);
   if (t.amt < 0) tags.push(`<span class="pill good">취소</span>`);
-  return `<div class="swipe" data-sw="${t.id}"><button class="sw-del" data-del="${t.id}" aria-label="${esc(t.merchant)} 삭제">삭제</button><button class="tx" data-tx="${t.id}" style="--c:${catColor(t.cat)}"><span class="ico">${esc(nm.slice(0, 1))}</span><span style="min-width:0"><div class="t1 ell">${esc(t.merchant)}</div><div class="t2"><span>${c ? esc(c.name) + (t.sub ? ' · ' + esc(subName(t.cat, t.sub)) : '') : '미분류'}</span>${t.card ? `<span>· ${esc(t.card)}</span>` : ''}<span>· ${t.date.slice(11)}</span>${tags.join('')}</div></span><span class="v num ${t.amt < 0 ? 'neg' : ''}">${won(t.amt)}</span></button></div>`;
+  return `<div class="swipe" data-sw="${t.id}"><button class="sw-del" data-del="${t.id}" aria-label="${esc(t.title || t.merchant)} 삭제">삭제</button><button class="tx" data-tx="${t.id}" style="--c:${catColor(t.cat)}"><span class="ico">${esc(nm.slice(0, 1))}</span><span style="min-width:0"><div class="t1 ell">${esc(t.title || t.merchant)}</div><div class="t2">${t.title && t.title !== t.merchant ? `<span>${esc(t.merchant)} ·</span>` : ''}<span>${c ? esc(c.name) + (t.sub ? ' · ' + esc(subName(t.cat, t.sub)) : '') : '미분류'}</span>${t.card ? `<span>· ${esc(t.card)}</span>` : ''}<span>· ${t.date.slice(11)}</span>${tags.join('')}</div></span><span class="v num ${t.amt < 0 ? 'neg' : ''}">${won(t.amt)}</span></button></div>`;
 }
 // ── 밀어서 삭제: 조금 밀면 삭제 버튼이 열리고, 더 길게(또는 열린 상태에서 한 번 더) 밀면 바로 삭제
 const SW_BTN = 84;
@@ -908,7 +930,7 @@ function swClose(el) { if (el && el.isConnected) swSet(el, 0, true); if (swOpen 
 function delTx(id, el) {
   const i = S.tx.findIndex(x => x.id === id); if (i < 0) return;
   const [t] = S.tx.splice(i, 1); save(); swOpen = null;
-  const done = () => { render(); toastUndo(`${t.merchant} ${won(t.amt)} 지웠어요`, () => { S.tx.splice(Math.min(i, S.tx.length), 0, t); save(); render(); toast('되돌렸어요'); }); };
+  const done = () => { render(); toastUndo(`${t.title || t.merchant} ${won(t.amt)} 지웠어요`, () => { S.tx.splice(Math.min(i, S.tx.length), 0, t); save(); render(); toast('되돌렸어요'); }); };
   if (!el) return done();
   swSet(el, -el.offsetWidth, true);
   el.style.height = el.offsetHeight + 'px';
@@ -1101,7 +1123,27 @@ function vSet() {
 동작: '가계부 기록' 단축어를 실행하고, 받은 알림을 입력으로 넘겨 줘.`;
   const isLocal = /^(localhost|127\.|\[::1\])/.test(location.hostname) || location.protocol === 'file:';
   const lb = S.settings.lastBackup ? Math.floor((Date.now() - S.settings.lastBackup) / 864e5) : null;
-  let h = `<section class="card"><h2>단축어 연결</h2>
+  let h = `<section class="card"><h2>빠른 입력 · 잠금화면 버튼</h2>
+    <p class="ink2" style="margin:0 0 10px;font-size:14px">알림을 놓쳤거나 폰이 잠겨 있을 때, 금액과 내용만 적어 두는 단축어예요. 사파리를 열지 않아서 몇 초면 끝나고, 나중에 <b>가계부</b> 아이콘을 열 때 들어와요. 같은 결제의 알림이 함께 들어오면 하나로 합쳐지고, 적은 내용이 이름으로 보여요.</p>
+    <a class="btn sm pri" href="shortcuts/quick.shortcut" download="가계부 빠른 입력.shortcut">③ 가계부 빠른 입력 받기</a>
+    <details class="g" style="margin-top:12px"><summary>잠금화면·제어 센터·위젯에 버튼 두기</summary><div><ol class="steps">
+      <li><b>잠금화면 버튼</b>: 잠금화면을 길게 누름 → <b>사용자화</b> → <b>잠금 화면</b> → 아래쪽 손전등이나 카메라 버튼의 <b>−</b> → <b>＋</b> → <b>단축어</b> → <b>가계부 빠른 입력</b> (또는 <b>가계부</b>)</li>
+      <li><b>제어 센터</b>: 제어 센터를 열고 왼쪽 위 <b>＋</b> → <b>제어 항목 추가</b> → <b>단축어</b> → 단축어 고르기</li>
+      <li><b>홈 화면 위젯</b>: 홈 화면을 길게 누름 → <b>편집 → 위젯 추가</b> → <b>단축어</b> → 작은 위젯을 놓고, 위젯을 길게 눌러 <b>가계부</b>, <b>가계부 빠른 입력</b> 고르기</li>
+      <li><b>뒷면 탭</b>: 설정 → 손쉬운 사용 → 터치 → <b>뒷면 탭</b> → 이중 탭 → <b>가계부 빠른 입력</b>. 폰 뒤를 두 번 톡톡 치면 실행돼요.</li>
+      <li><b>동작 버튼</b>이 있는 아이폰이면: 설정 → 동작 버튼 → <b>단축어</b> → <b>가계부 빠른 입력</b></li></ol>
+      <div class="hint">알림 센터에 계속 떠 있는 알림은 iOS가 웹앱과 단축어에 허락하지 않아요. 대신 위 버튼들이 한 번 눌러 바로 여는 방법이에요. 잠금 상태에서는 Face ID로 잠금을 풀어야 실행될 수 있어요.</div></div></details>
+    <details class="g"><summary>매일 밤 '정리 안 한 결제' 알림 받기</summary><div>
+      <p class="ink2" style="margin:0 0 8px;font-size:14px"><b>자동화 탭의 ＋</b> 대화창에 붙여 넣으세요.</p>
+      <div class="row" style="justify-content:flex-end;margin-bottom:6px"><button class="btn sm pri" data-copy="p4">복사</button></div>
+      <div class="code" id="p4" style="white-space:pre-wrap;word-break:break-all;font-size:12.5px">${esc(`자동화를 만들어 줘.
+조건: 매일 밤 9시.
+실행: 묻지 말고 즉시 실행.
+동작:
+1. iCloud Drive의 Shortcuts 폴더에서 가계부대기.txt 파일을 가져와. 파일 선택기는 보이지 말고, 파일이 없으면 오류 없이 끝내.
+2. 파일 내용에 '원'이나 '직접입력'이 들어 있으면, 제목 "가계부", 내용 "아직 정리 안 한 결제가 있어요. 가계부 아이콘을 눌러 주세요." 알림을 보내 줘.`)}</div></div></details>
+  </section>
+  <section class="card"><h2>단축어 연결</h2>
     <div class="banner" style="display:block;margin-bottom:12px;background:color-mix(in srgb,var(--accent) 12%,var(--surface))">
       <b>단축어를 직접 만들 필요 없어요.</b> 아이폰 사파리에서 아래 두 버튼을 눌러 받으면 단축어 앱에 바로 추가돼요.
       <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">${[['record', '가계부 기록', '① 가계부 기록 받기', 'pri'], ['inbox', '가계부', '② 가계부 (홈 화면 아이콘) 받기', '']].map(([f, n, label, cls]) => `<a class="btn sm ${cls}" href="shortcuts/${f}.shortcut" download="${n}.shortcut">${label}</a>`).join('')}</div>
@@ -1187,7 +1229,7 @@ bind.set = v => {
   $('#bkCopy').onclick = () => { copyText(dump()); S.settings.lastBackup = Date.now(); save(); };
   $('#rsFile').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (!d.v || !Array.isArray(d.tx)) throw 0; S = d; save(); cur = nowKey(); render(); toast(`불러왔어요 · 기록 ${S.tx.length}건`); } catch (err) { toast('가계부 백업 파일이 아니에요'); } }; r.readAsText(f); };
   $('#csv').onclick = () => {
-    const rows = [['날짜', '시간', '금액', '사용처', '카테고리', '세부항목', '결제수단', '할부', '메모']].concat(S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(t => [t.date.slice(0, 10), t.date.slice(11), t.amt, t.merchant, catName(t.cat), subName(t.cat, t.sub), t.card || '', t.inst || '', t.memo || '']));
+    const rows = [['날짜', '시간', '금액', '내용', '사용처', '카테고리', '세부항목', '결제수단', '할부', '메모']].concat(S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(t => [t.date.slice(0, 10), t.date.slice(11), t.amt, t.title || '', t.merchant, catName(t.cat), subName(t.cat, t.sub), t.card || '', t.inst || '', t.memo || '']));
     download(`가계부-${fmtDT(new Date()).slice(0, 10)}.csv`, '﻿' + rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
   };
   $('#wipe').onclick = () => { $('#wipeC').innerHTML = `<div class="banner" style="margin-top:10px;background:color-mix(in srgb,var(--crit) 12%,var(--surface))"><div class="grow">기록 ${S.tx.length}건, 고정·구독, 소득, 카테고리가 모두 지워지고 되돌릴 수 없어요.</div><button class="btn sm" id="wipeNo">취소</button><button class="btn sm danger" id="wipeYes" style="background:var(--crit);color:#fff">지우기</button></div>`; $('#wipeNo').onclick = () => $('#wipeC').innerHTML = ''; $('#wipeYes').onclick = () => { S = blankState(); save(); render(); toast('모두 지웠어요'); }; };
@@ -1216,6 +1258,7 @@ function openEditor(t, opts = {}) {
     ${inc && opts.left ? `<button class="btn sm" id="edAll" style="width:100%;margin:-4px 0 12px">추천대로 ${opts.left + 1}건 모두 저장</button>` : ''}
     <div class="amt-in"><input id="edAmt" inputmode="numeric" placeholder="0" value="${draft.amt ? comma(Math.abs(draft.amt)) : ''}" aria-label="금액"><span>원</span></div>
     <div class="fgrid"><input class="fld" id="edMer" placeholder="사용처" value="${esc(draft.merchant)}" aria-label="사용처"><input class="fld" id="edDate" type="datetime-local" value="${esc(draft.date)}" aria-label="날짜와 시간"></div>
+    <input class="fld" id="edTitle" placeholder="내용 적기 (예: 팀 점심, 생일선물)" value="${esc(draft.title || '')}" aria-label="내용" style="width:100%;margin-top:8px">
     <div class="meta">${draft.card ? `<span class="pill">${esc(draft.card)}</span>` : ''}${draft.inst > 1 ? `<span class="pill">${draft.inst}개월 할부</span>` : ''}${draft.amt < 0 ? '<span class="pill good">승인취소</span>' : ''}${draft.memo && /해외/.test(draft.memo) ? `<span class="pill warn">${esc(draft.memo)}</span>` : ''}${draft.why && !draft.confirmed ? `<span class="pill acc">추천: ${esc(draft.why)}</span>` : ''}${draft.fixedId ? `<span class="pill acc">${esc((S.fixed.find(f => f.id === draft.fixedId) || {}).name || '')} 연결</span>` : ''}</div>
     <div id="edChips"></div>
     <div class="sec-t"><span>메모</span></div><input class="fld" id="edMemo" placeholder="선택" value="${esc(draft.memo && !/해외|승인취소/.test(draft.memo) ? draft.memo : '')}">
@@ -1247,14 +1290,14 @@ function drawChips() {
 }
 function readDraft() {
   const a = num($('#edAmt').value); draft.amt = draft.amt < 0 ? -a : a;
-  draft.merchant = $('#edMer').value.trim(); draft.date = $('#edDate').value || draft.date;
+  draft.merchant = $('#edMer').value.trim(); draft.title = $('#edTitle').value.trim(); draft.date = $('#edDate').value || draft.date;
   const memo = $('#edMemo').value.trim(); draft.memo = memo || (draft.memo && /해외|승인취소/.test(draft.memo) ? draft.memo : '');
 }
 function commit() {
   readDraft();
   if (!draft.amt) { toast('금액을 입력해 주세요'); $('#edAmt').focus(); return; }
   if (!draft.cat) { toast('카테고리를 골라 주세요'); return; }
-  draft.merchant = draft.merchant || catName(draft.cat);
+  draft.merchant = draft.merchant || draft.title || catName(draft.cat);
   draft.confirmed = true; delete draft.needAmt;
   if (!draft.fixedId) { const sg = suggest(draft.merchant); if (sg && sg.fixedId) draft.fixedId = sg.fixedId; }
   if (draft.id) { const i = S.tx.findIndex(x => x.id === draft.id); if (i >= 0) S.tx[i] = draft; else S.tx.push(draft); }
