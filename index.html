@@ -213,6 +213,16 @@ table.t td{padding:8px 4px;border-top:1px solid var(--line);text-align:right;fon
 .cpal{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:10px 0 2px}
 .cpal button{aspect-ratio:1;border-radius:10px;background:var(--c);border:2px solid var(--surface);box-shadow:0 0 0 1px var(--line);padding:0}
 .cpal button.on{box-shadow:0 0 0 2px var(--ink)}
+.pill.tag{background:var(--accent-soft);color:var(--accent)}
+.chip.tagc button{border:0;background:none;color:inherit;padding:0 0 0 2px;font-size:14px}
+.sp-row{display:grid;grid-template-columns:minmax(0,1fr) 104px 34px;gap:6px;align-items:center;margin-top:6px}
+.sp-row.main{grid-template-columns:minmax(0,1fr) auto;padding:8px 10px;border-radius:10px;background:var(--surface-2);font-size:14px}
+.sp-row select,.sp-row input{height:38px;font-size:14px;min-width:0}
+.sp-row input{text-align:right}
+.sp-row .x{width:34px;height:34px}
+.neg{color:var(--crit)}
+.tagrow{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:12px 0;color:inherit;font:inherit;cursor:pointer}
+.tagrow:last-child{border-bottom:0}
 .split{display:flex;height:14px;border-radius:7px;overflow:hidden;gap:2px;background:var(--surface)}
 .split>i{display:block;height:100%}
 
@@ -481,10 +491,12 @@ function parseMsg(raw) {
   // 내가 붙인 이름 한 줄 ("내용: 팀 점심") → 목록에 이 이름으로 표시
   const tl = t.match(/^\s*(?:내용|이름)\s*[:：]\s*(.*)$/m);
   if (tl) { r.title = tl[1].trim(); t = t.replace(tl[0], '\n').trim(); if (!t) return null; }
+  const pullTags = () => { const tg = (r.title || '').match(/#[^\s#]+/g); if (tg) { r.tags = [...new Set(tg.map(x => x.slice(1)))]; r.title = r.title.replace(/#[^\s#]+/g, '').replace(/\s+/g, ' ').trim(); } };
+  pullTags();
   // 빠른 입력 단축어: "직접입력|금액|내용|결제수단"
   if (/^(?:직접입력|빠른입력)\s*\|/.test(t)) {
     const [, a, m, c] = t.split('|');
-    r.src = 'quick'; r.amt = num(a) || null; r.title = (m || '').trim() || r.title || ''; r.merchant = r.title || '직접 입력'; r.card = (c || '').trim();
+    r.src = 'quick'; r.amt = num(a) || null; r.title = (m || '').trim() || r.title || ''; pullTags(); r.merchant = r.title || '직접 입력'; r.card = (c || '').trim();
     return r;
   }
   // 애플페이(지갑) 자동화: "애플페이|금액|가맹점|카드"
@@ -556,6 +568,8 @@ function parseMsg(raw) {
   return r;
 }
 
+function addTags(t, list) { t.tags = [...new Set([...(t.tags || []), ...list])]; }
+function recentTags(n = 8) { const seen = new Set(); for (const t of S.tx.slice().sort((a, b) => a.date < b.date ? 1 : -1)) for (const g of t.tags || []) { seen.add(g); if (seen.size >= n) return [...seen]; } return [...seen]; }
 const sugOf = p => suggest(p.merchant) || (p.kind === 'transfer' && catById('fin') ? { cat: 'fin', sub: 'fin_0', why: '이체' } : null);
 function suggest(merchant) {
   const k = mkey(merchant);
@@ -591,23 +605,23 @@ function ingest(raw) {
   // 같은 결제가 토스와 카드사 앱에서 두 번 알려 오는 경우: 금액이 같고 사용처가 비슷하고 5분 안이면 한 번만
   const pd = parseDT(p.date), pk = mkey(p.merchant), sign = p.cancel ? -1 : 1;
   // 빠른 입력과 실제 결제 알림이 같은 결제면(금액 같고 30분 안) 하나로 합치기
-  const WIN = 30 * 6e4, near = x => x.src !== 'fixed' && x.amt === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= WIN;
+  const WIN = 30 * 6e4, near = x => x.src !== 'fixed' && (x.splitTotal || x.amt) === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= WIN;
   if (p.amt && p.src === 'quick') {
     const real = S.tx.find(x => near(x) && x.src !== 'quick');
-    if (real) { if (p.title && !real.title) real.title = p.title; ingest.dups = (ingest.dups || 0) + 1; return null; }
+    if (real) { if (p.title && !real.title) real.title = p.title; if (p.tags) addTags(real, p.tags); ingest.dups = (ingest.dups || 0) + 1; return null; }
   } else if (p.amt) {
     const q = S.tx.find(x => near(x) && x.src === 'quick');
     if (q) {
-      q.merchant = p.merchant; q.card = q.card || p.card; q.src = p.src;
+      q.merchant = p.merchant; q.card = q.card || p.card; q.src = p.src; if (p.tags) addTags(q, p.tags);
       if (!q.cat) { const g = sugOf(p); if (g) { q.cat = g.cat; q.sub = g.sub; q.why = g.why; } }
       ingest.dups = (ingest.dups || 0) + 1; return null;
     }
   }
-  const dup = S.tx.find(x => x.src !== 'fixed' && x.amt === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= 5 * 6e4 &&
+  const dup = S.tx.find(x => x.src !== 'fixed' && (x.splitTotal || x.amt) === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= 5 * 6e4 &&
     (mkey(x.merchant) === pk || (pk.length >= 2 && mkey(x.merchant).includes(pk)) || (mkey(x.merchant).length >= 2 && pk.includes(mkey(x.merchant))) || x.merchant === '결제' || p.merchant === '결제'));
-  if (dup) { if ((!dup.card || dup.card === '토스카드') && p.card) dup.card = p.card; ingest.dups = (ingest.dups || 0) + 1; return null; }
+  if (dup) { if ((!dup.card || dup.card === '토스카드') && p.card) S.tx.forEach(x => { if (x === dup || (dup.splitOf && x.splitOf === dup.splitOf)) x.card = p.card; }); ingest.dups = (ingest.dups || 0) + 1; return null; }
   const sg = sugOf(p);
-  const t = { id: uid(), date: p.date, amt: (p.amt || 0) * (p.cancel ? -1 : 1), merchant: p.merchant, title: p.title || '', card: p.card, inst: p.inst || 0, memo: p.memo || '',
+  const t = { id: uid(), date: p.date, amt: (p.amt || 0) * (p.cancel ? -1 : 1), merchant: p.merchant, title: p.title || '', tags: p.tags || [], card: p.card, inst: p.inst || 0, memo: p.memo || '',
     cat: sg ? sg.cat : null, sub: sg ? sg.sub : null, why: sg ? sg.why : '', fixedId: sg ? sg.fixedId || null : null, src: p.src, confirmed: false, needAmt: !p.amt };
   if (p.cancel) {
     const orig = [...S.tx].reverse().find(x => x.amt === p.amt && mkey(x.merchant) === mkey(p.merchant));
@@ -966,13 +980,14 @@ function act(a, el) {
 
 /* ───────────── 내역 ───────────── */
 function vList() {
-  let txs = txIn(cur).sort((a, b) => a.date < b.date ? 1 : -1);
-  const q = ui.q.trim().toUpperCase();
-  if (q) txs = txs.filter(t => (t.merchant + ' ' + (t.title || '') + ' ' + (t.memo || '') + ' ' + catName(t.cat) + ' ' + subName(t.cat, t.sub) + ' ' + (t.card || '')).toUpperCase().includes(q));
+  const q = ui.q.trim().toUpperCase(), tagQ = q.startsWith('#');
+  // 태그(#제주여행)로 찾으면 달과 상관없이 전체에서 찾아요
+  let txs = (tagQ ? S.tx.slice() : txIn(cur)).sort((a, b) => a.date < b.date ? 1 : -1);
+  if (q) txs = txs.filter(t => (t.merchant + ' ' + (t.title || '') + ' ' + (t.memo || '') + ' ' + catName(t.cat) + ' ' + subName(t.cat, t.sub) + ' ' + (t.card || '') + ' ' + (t.tags || []).map(g => '#' + g).join(' ')).toUpperCase().includes(q));
   if (ui.fcat) txs = txs.filter(t => (t.cat || '_none') === ui.fcat);
   let h = `<div class="row between"><div class="seg-ctl"><button data-mode="list" class="${ui.listMode === 'list' ? 'on' : ''}">목록</button><button data-mode="cal" class="${ui.listMode === 'cal' ? 'on' : ''}">달력</button></div><span class="muted num" style="font-size:13px">${txs.length}건 · ${won(sum(txs))}</span></div>`;
   if (ui.listMode === 'cal') h += `<section class="card">${calendar(cur)}</section>`;
-  else h += `<input class="search" id="q" type="search" placeholder="내용, 사용처, 카드 검색" value="${esc(ui.q)}"><div class="hscroll" id="fc"><button class="chip sm ${!ui.fcat ? 'on' : ''}" data-fc="">전체</button>${S.cats.map(c => `<button class="chip sm ${ui.fcat === c.id ? 'on' : ''}" data-fc="${c.id}" style="--c:${catColor(c.id)}"><span class="sw" style="background:${catColor(c.id)}"></span>${esc(c.name)}</button>`).join('')}</div>`;
+  else h += `<input class="search" id="q" type="search" placeholder="내용, 사용처, 카드, #태그 검색" value="${esc(ui.q)}">${tagQ ? `<div class="hint" style="margin:-4px 0 8px">태그는 모든 달에서 찾아요 · <button class="link" data-clrq>지우기</button></div>` : ''}<div class="hscroll" id="fc"><button class="chip sm ${!ui.fcat ? 'on' : ''}" data-fc="">전체</button>${S.cats.map(c => `<button class="chip sm ${ui.fcat === c.id ? 'on' : ''}" data-fc="${c.id}" style="--c:${catColor(c.id)}"><span class="sw" style="background:${catColor(c.id)}"></span>${esc(c.name)}</button>`).join('')}</div>`;
   if (ui.day) { txs = txs.filter(t => t.date.slice(0, 10) === ui.day); h += `<div class="row between"><b>${+ui.day.slice(5, 7)}월 ${+ui.day.slice(8)}일</b><button class="link" data-clrday>전체 보기</button></div>`; }
   if (!txs.length) return h + `<div class="card empty"><h3>내역이 없어요</h3><p>${q || ui.fcat || ui.day ? '조건에 맞는 결제가 없어요.' : '이 기간에는 기록된 결제가 없어요.'}</p></div>`;
   const byDay = {}; txs.forEach(t => (byDay[t.date.slice(0, 10)] = byDay[t.date.slice(0, 10)] || []).push(t));
@@ -986,6 +1001,8 @@ function txRow(t) {
   if (t.fixedId) tags.push(`<span class="pill acc">${(S.fixed.find(f => f.id === t.fixedId) || {}).kind === 'sub' ? '구독' : '고정'}</span>`);
   if (t.inst > 1) tags.push(`<span class="pill">${t.inst}개월</span>`);
   if (t.amt < 0) tags.push(`<span class="pill good">취소</span>`);
+  if (t.splitOf) tags.push(`<span class="pill">나눔</span>`);
+  (t.tags || []).forEach(g => tags.push(`<span class="pill tag">#${esc(g)}</span>`));
   return `<div class="swipe" data-sw="${t.id}"><button class="sw-del" data-del="${t.id}" aria-label="${esc(t.title || t.merchant)} 삭제">삭제</button><button class="tx" data-tx="${t.id}" style="--c:${catColor(t.cat)}"><span class="ico">${esc(nm.slice(0, 1))}</span><span style="min-width:0"><div class="t1 ell">${esc(t.title || t.merchant)}</div><div class="t2">${t.title && t.title !== t.merchant ? `<span>${esc(t.merchant)} ·</span>` : ''}<span>${c ? esc(c.name) + (t.sub ? ' · ' + esc(subName(t.cat, t.sub)) : '') : '미분류'}</span>${t.card ? `<span>· ${esc(t.card)}</span>` : ''}<span>· ${t.date.slice(11)}</span>${tags.join('')}</div></span><span class="v num ${t.amt < 0 ? 'neg' : ''}">${won(t.amt)}</span></button></div>`;
 }
 // ── 밀어서 삭제: 조금 밀면 삭제 버튼이 열리고, 더 길게(또는 열린 상태에서 한 번 더) 밀면 바로 삭제
@@ -1066,6 +1083,7 @@ bind.list = v => {
     const fc = e.target.closest('[data-fc]'); if (fc) { ui.fcat = fc.dataset.fc; render(); return; }
     const d = e.target.closest('[data-day]'); if (d) { ui.day = ui.day === d.dataset.day ? null : d.dataset.day; ui.listMode = 'list'; render(); return; }
     if (e.target.closest('[data-clrday]')) { ui.day = null; render(); return; }
+    if (e.target.closest('[data-clrq]')) { ui.q = ''; render(); return; }
     const t = e.target.closest('[data-tx]'); if (t) openEditor(S.tx.find(x => x.id === t.dataset.tx));
   };
   const q = $('#q', v); if (q) q.oninput = () => { ui.q = q.value; const pos = q.selectionStart; render(); const n = $('#q'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { } };
@@ -1172,9 +1190,21 @@ function vStats() {
     const dw = new Array(7).fill(0); txs.forEach(t => { if (!t.fixedId) dw[parseDT(t.date).getDay()] += t.amt; }); const dmax = Math.max(...dw, 1);
     h += `<section class="card"><h2>요일별 변동지출</h2><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;height:110px">${dw.map((v, i) => `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end"><span class="num muted" style="font-size:10.5px">${v ? man(v) : ''}</span><div style="width:60%;max-width:28px;height:${Math.max(2, v / dmax * 70)}px;background:var(--s1);border-radius:4px 4px 0 0"></div><span style="font-size:12px;color:var(--ink-2)">${DOW[i]}</span></div>`).join('')}</div></section>`;
   }
+  // 태그별 합계 (달과 상관없이 전체)
+  const tg = {}; S.tx.forEach(t => (t.tags || []).forEach(g => { const o = tg[g] = tg[g] || { amt: 0, n: 0, a: t.date, b: t.date, cats: {} }; o.amt += t.amt; o.n++; if (t.date < o.a) o.a = t.date; if (t.date > o.b) o.b = t.date; const ck = t.cat || '_none'; o.cats[ck] = (o.cats[ck] || 0) + t.amt; }));
+  const tl = Object.entries(tg).sort((x, y) => y[1].b.localeCompare(x[1].b));
+  const md = d => `${+d.slice(5, 7)}.${+d.slice(8, 10)}`;
+  h += `<section class="card"><h2>태그별 <span class="aside">전체 기간</span></h2>${tl.length ? tl.map(([g, o]) => {
+    const cs = Object.entries(o.cats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    return `<button class="tagrow" data-tagq="${esc(g)}"><span class="row between"><b>#${esc(g)}</b><b class="num">${won(o.amt)}</b></span>
+      <span class="muted" style="font-size:12.5px">${o.n}건 · ${md(o.a)}${o.a.slice(0, 10) !== o.b.slice(0, 10) ? ' – ' + md(o.b) : ''}</span>
+      <span class="split" style="margin-top:6px">${cs.map(([c, v]) => `<i style="width:${v / o.amt * 100}%;background:${c === '_none' ? 'var(--none)' : catColor(c)}"></i>`).join('')}</span>
+      <span class="legend" style="margin-top:4px">${cs.slice(0, 4).map(([c, v]) => `<span style="--c:${c === '_none' ? 'var(--none)' : catColor(c)}"><i></i>${esc(c === '_none' ? '미분류' : catName(c))} ${short(v)}</span>`).join('')}</span></button>`;
+  }).join('') : '<div class="muted" style="font-size:14px">결제를 열어 <b>태그</b>를 붙이면 여행, 이사처럼 카테고리와 상관없이 묶어서 합계를 볼 수 있어요. 빠른 입력에서 내용 뒤에 <b>#제주여행</b>처럼 적어도 돼요.</div>'}</section>`;
   return h;
 }
 bind.stats = v => {
+  v.addEventListener('click', e => { const t = e.target.closest('[data-tagq]'); if (t) { ui.q = '#' + t.dataset.tagq; ui.fcat = ''; ui.day = null; ui.listMode = 'list'; setView('list'); } });
   const tr = $('#trend', v); if (tr) tr.addEventListener('click', e => { const r = e.target.closest('[data-bi]'); if (r) { const i = +r.dataset.bi; ui.trendSel = ui.trendSel === i ? null : i; render(); } });
   if (window.__pace) bindPace(window.__pace, cur);
 };
@@ -1221,7 +1251,7 @@ function vSet() {
     <details class="g"><summary>그래도 빠진 게 있을 때 (선택)</summary><div><p class="ink2" style="margin:0 0 8px;font-size:14px">거래내역 화면 글을 복사해 붙여 넣으면 가계부에 없는 것만 골라 보여 줘요. 캡처 사진에서 글자 인식으로 복사해도 돼요.</p><button class="btn sm" data-act="paste">빠진 결제 찾기</button></div></details>
   </section>
   <section class="card"><h2>빠른 입력 · 잠금화면 버튼</h2>
-    <p class="ink2" style="margin:0 0 10px;font-size:14px">알림을 놓쳤거나 폰이 잠겨 있을 때, 금액과 내용만 적어 두는 단축어예요. 사파리를 열지 않아서 몇 초면 끝나고, 나중에 <b>가계부</b> 아이콘을 열 때 들어와요. 같은 결제의 알림이 함께 들어오면 하나로 합쳐지고, 적은 내용이 이름으로 보여요.</p>
+    <p class="ink2" style="margin:0 0 10px;font-size:14px">알림을 놓쳤거나 폰이 잠겨 있을 때, 금액과 내용만 적어 두는 단축어예요. 사파리를 열지 않아서 몇 초면 끝나고, 나중에 <b>가계부</b> 아이콘을 열 때 들어와요. 같은 결제의 알림이 함께 들어오면 하나로 합쳐지고, 적은 내용이 이름으로 보여요. 내용 뒤에 <b>#제주여행</b>처럼 적으면 태그로 붙어요.</p>
     <a class="btn sm pri" href="shortcuts/quick.shortcut" download="가계부 빠른 입력.shortcut">③ 가계부 빠른 입력 받기</a>
     <details class="g" style="margin-top:12px"><summary>잠금화면·제어 센터·위젯에 버튼 두기</summary><div><ol class="steps">
       <li><b>잠금화면 버튼</b>: 잠금화면을 길게 누름 → <b>사용자화</b> → <b>잠금 화면</b> → 아래쪽 손전등이나 카메라 버튼의 <b>−</b> → <b>＋</b> → <b>단축어</b> → <b>가계부 빠른 입력</b> (또는 <b>가계부</b>)</li>
@@ -1336,7 +1366,7 @@ bind.set = v => {
   $('#bkCopy').onclick = () => { copyText(dump()); S.settings.lastBackup = Date.now(); save(); };
   $('#rsFile').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { const d = JSON.parse(r.result); if (!d.v || !Array.isArray(d.tx)) throw 0; S = d; save(); cur = nowKey(); render(); toast(`불러왔어요 · 기록 ${S.tx.length}건`); } catch (err) { toast('가계부 백업 파일이 아니에요'); } }; r.readAsText(f); };
   $('#csv').onclick = () => {
-    const rows = [['날짜', '시간', '금액', '내용', '사용처', '카테고리', '세부항목', '결제수단', '할부', '메모']].concat(S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(t => [t.date.slice(0, 10), t.date.slice(11), t.amt, t.title || '', t.merchant, catName(t.cat), subName(t.cat, t.sub), t.card || '', t.inst || '', t.memo || '']));
+    const rows = [['날짜', '시간', '금액', '내용', '사용처', '카테고리', '세부항목', '결제수단', '할부', '메모', '태그', '나눈 결제 전체']].concat(S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(t => [t.date.slice(0, 10), t.date.slice(11), t.amt, t.title || '', t.merchant, catName(t.cat), subName(t.cat, t.sub), t.card || '', t.inst || '', t.memo || '', (t.tags || []).map(g => '#' + g).join(' '), t.splitOf ? t.splitTotal : '']));
     download(`가계부-${fmtDT(new Date()).slice(0, 10)}.csv`, '﻿' + rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
   };
   $('#wipe').onclick = () => { $('#wipeC').innerHTML = `<div class="banner" style="margin-top:10px;background:color-mix(in srgb,var(--crit) 12%,var(--surface))"><div class="grow">기록 ${S.tx.length}건, 고정·구독, 소득, 카테고리가 모두 지워지고 되돌릴 수 없어요.</div><button class="btn sm" id="wipeNo">취소</button><button class="btn sm danger" id="wipeYes" style="background:var(--crit);color:#fff">지우기</button></div>`; $('#wipeNo').onclick = () => $('#wipeC').innerHTML = ''; $('#wipeYes').onclick = () => { S = blankState(); save(); render(); toast('모두 지웠어요'); }; };
@@ -1425,7 +1455,7 @@ function parseStatement(text) {
   }
   return out.map(c => {
     const cd = parseDT(c.date), win = c.timed ? 90 * 6e4 : 36 * 36e5;
-    c.exists = S.tx.some(x => Math.abs(x.amt) === c.amt && Math.abs(parseDT(x.date) - cd) <= win);
+    c.exists = S.tx.some(x => Math.abs(x.splitTotal || x.amt) === c.amt && Math.abs(parseDT(x.date) - cd) <= win);
     return c;
   });
 }
@@ -1474,10 +1504,13 @@ function openEditor(t, opts = {}) {
     <input class="fld" id="edTitle" placeholder="내용 적기 (예: 팀 점심, 생일선물)" value="${esc(draft.title || '')}" aria-label="내용" style="width:100%;margin-top:8px">
     <div class="meta">${draft.card ? `<span class="pill">${esc(draft.card)}</span>` : ''}${draft.inst > 1 ? `<span class="pill">${draft.inst}개월 할부</span>` : ''}${draft.amt < 0 ? '<span class="pill good">승인취소</span>' : ''}${draft.memo && /해외/.test(draft.memo) ? `<span class="pill warn">${esc(draft.memo)}</span>` : ''}${draft.why && !draft.confirmed ? `<span class="pill acc">추천: ${esc(draft.why)}</span>` : ''}${draft.fixedId ? `<span class="pill acc">${esc((S.fixed.find(f => f.id === draft.fixedId) || {}).name || '')} 연결</span>` : ''}</div>
     <div id="edChips"></div>
+    <div class="sec-t"><span>태그</span><span>여행·행사처럼 묶어 보기</span></div><div id="edTags"></div>
+    <div id="edSplit"></div>
     <div class="sec-t"><span>메모</span></div><input class="fld" id="edMemo" placeholder="선택" value="${esc(draft.memo && !/해외|승인취소/.test(draft.memo) ? draft.memo : '')}">
     <div class="sheet-actions">${!isNew ? `<button class="btn danger" id="edDel" style="flex:.6">삭제</button>` : ''}${inc ? `<button class="btn" id="edLater" style="flex:.7">나중에</button>` : ''}<button class="btn pri" id="edSave">저장</button></div>
     <div id="edDelC"></div>`);
-  drawChips();
+  draft.tags = (draft.tags || []).slice(); draftParts = [];
+  drawChips(); drawTags(); drawSplit();
   const amt = $('#edAmt');
   attachCalc(amt, 'ed');
   if (isNew || draft.needAmt) setTimeout(() => amt.focus(), 60);
@@ -1497,8 +1530,43 @@ function drawChips() {
   else h += `<div class="hint">카테고리를 고르면 세부항목이 나와요.</div>`;
   const box = $('#edChips'); box.innerHTML = h;
   box.onclick = e => {
-    const cc = e.target.closest('[data-ec]'); if (cc) { readDraft(); draft.cat = cc.dataset.ec; const cat = catById(draft.cat); draft.sub = cat.subs.length === 1 ? cat.subs[0].id : null; drawChips(); return; }
+    const cc = e.target.closest('[data-ec]'); if (cc) { readDraft(); draft.cat = cc.dataset.ec; const cat = catById(draft.cat); draft.sub = cat.subs.length === 1 ? cat.subs[0].id : null; drawChips(); if (draftParts.length) { readParts(); drawSplit(); } return; }
     const ss = e.target.closest('[data-es]'); if (ss) { readDraft(); draft.sub = ss.dataset.es; drawChips(); commit(); }
+  };
+}
+// ── 태그
+function drawTags() {
+  const box = $('#edTags'); if (!box) return;
+  const rec = recentTags().filter(g => !draft.tags.includes(g));
+  box.innerHTML = `<div class="chips">${draft.tags.map(g => `<span class="chip sm on tagc">#${esc(g)} <button data-tgx="${esc(g)}" aria-label="${esc(g)} 태그 빼기">×</button></span>`).join('')}${rec.map(g => `<button class="chip sm" data-tga="${esc(g)}">#${esc(g)}</button>`).join('')}<input class="fld" id="tgIn" placeholder="＋ 새 태그" enterkeyhint="done" style="height:30px;width:110px;font-size:13px;border-radius:999px"></div>`;
+  const add = () => { const v = $('#tgIn').value.replace(/[#\s]+/g, ' ').trim().replace(/\s+/g, '_'); if (v && !draft.tags.includes(v)) draft.tags.push(v); drawTags(); };
+  box.onclick = e => {
+    const x = e.target.closest('[data-tgx]'); if (x) { draft.tags = draft.tags.filter(g => g !== x.dataset.tgx); drawTags(); return; }
+    const a = e.target.closest('[data-tga]'); if (a) { draft.tags.push(a.dataset.tga); drawTags(); }
+  };
+  $('#tgIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  $('#tgIn').onblur = () => { if ($('#tgIn') && $('#tgIn').value.trim()) add(); };
+}
+// ── 한 결제 나눠 넣기: 나머지 금액은 위에서 고른 카테고리로
+let draftParts = [];
+const catOptions = sel => S.cats.map(c => `<optgroup label="${esc(c.name)}">${c.subs.map(sb => `<option value="${c.id}|${sb.id}" ${sel === c.id + '|' + sb.id ? 'selected' : ''}>${esc(c.name)} · ${esc(sb.name)}</option>`).join('')}</optgroup>`).join('');
+function readParts() { $$('#edSplit [data-pt]').forEach(row => { const p = draftParts[+row.dataset.pt]; if (!p) return; p.amt = num($('[data-pa]', row).value); p.cs = $('[data-pc]', row).value; }); }
+function splitLeft() { const tot = num($('#edAmt') ? String(calcEval($('#edAmt').value)) : draft.amt); return tot - draftParts.reduce((a, p) => a + (p.amt || 0), 0); }
+function drawSplit() {
+  const box = $('#edSplit'); if (!box) return;
+  if (draft.amt < 0) { box.innerHTML = ''; return; }
+  const grp = draft.splitOf ? `<div class="hint" style="margin:0 0 6px">나눠 넣은 결제예요 · 전체 ${won(draft.splitTotal)}</div>` : '';
+  if (!draftParts.length) { box.innerHTML = `<div class="sec-t"><span>나눠 넣기</span></div>${grp}<button class="btn sm" id="spAdd">＋ 다른 카테고리로 나누기</button>`; $('#spAdd').onclick = () => { draftParts.push({ amt: 0, cs: '' }); drawSplit(); setTimeout(() => { const i = $$('#edSplit [data-pa]').pop(); i && i.focus(); }, 30); }; return; }
+  const left = splitLeft(), c = catById(draft.cat);
+  box.innerHTML = `<div class="sec-t"><span>나눠 넣기</span><span>나머지는 위 카테고리로</span></div>${grp}
+    <div class="sp-row main"><span class="grow ell">${c ? esc(c.name) + (draft.sub ? ' · ' + esc(subName(draft.cat, draft.sub)) : '') : '위에서 고를 카테고리'}</span><b class="num ${left <= 0 ? 'neg' : ''}" id="spLeft">${comma(left)}원</b></div>
+    ${draftParts.map((p, i) => `<div class="sp-row" data-pt="${i}"><select class="fld" data-pc><option value="">카테고리 고르기</option>${catOptions(p.cs)}</select><input class="fld num" data-pa inputmode="numeric" placeholder="금액" value="${p.amt ? comma(p.amt) : ''}"><button class="x" data-px aria-label="이 줄 빼기">✕</button></div>`).join('')}
+    <button class="btn sm" id="spMore" style="margin-top:6px">＋ 한 줄 더</button>`;
+  box.oninput = e => { const a = e.target.closest('[data-pa]'); if (a) { const n = num(a.value); a.value = n ? comma(n) : ''; } readParts(); const l = splitLeft(), el = $('#spLeft'); el.textContent = comma(l) + '원'; el.classList.toggle('neg', l <= 0); };
+  box.onchange = () => readParts();
+  box.onclick = e => {
+    const x = e.target.closest('[data-px]'); if (x) { readParts(); draftParts.splice(+x.closest('[data-pt]').dataset.pt, 1); drawSplit(); return; }
+    if (e.target.closest('#spMore')) { readParts(); draftParts.push({ amt: 0, cs: '' }); drawSplit(); }
   };
 }
 function readDraft() {
@@ -1510,15 +1578,28 @@ function commit() {
   readDraft();
   if (!draft.amt) { toast('금액을 입력해 주세요'); $('#edAmt').focus(); return; }
   if (!draft.cat) { toast('카테고리를 골라 주세요'); return; }
+  readParts();
+  const parts = draftParts.filter(p => p.amt > 0 || p.cs);
+  if (parts.some(p => !p.cs)) { toast('나눈 줄의 카테고리를 골라 주세요'); return; }
+  if (parts.some(p => !p.amt)) { toast('나눈 줄의 금액을 적어 주세요'); return; }
+  const partSum = parts.reduce((a, p) => a + p.amt, 0);
+  if (parts.length && partSum >= draft.amt) { toast('나눈 금액이 전체 금액보다 커요'); return; }
   draft.merchant = draft.merchant || draft.title || catName(draft.cat);
   draft.confirmed = true; delete draft.needAmt;
+  if (parts.length) {
+    draft.id = draft.id || uid();
+    const gid = draft.splitOf || draft.id, total = draft.splitTotal || draft.amt;
+    draft.amt -= partSum; draft.splitOf = gid; draft.splitTotal = total;
+    parts.forEach(p => { const [cat, sub] = p.cs.split('|'); S.tx.push({ id: uid(), date: draft.date, amt: p.amt, merchant: draft.merchant, title: draft.title || '', tags: draft.tags.slice(), card: draft.card || '', inst: 0, memo: draft.memo || '', cat, sub, why: '', fixedId: null, src: draft.src, confirmed: true, splitOf: gid, splitTotal: total }); });
+    draftParts = [];
+  }
   if (!draft.fixedId) { const sg = suggest(draft.merchant); if (sg && sg.fixedId) draft.fixedId = sg.fixedId; }
   if (draft.id) { const i = S.tx.findIndex(x => x.id === draft.id); if (i >= 0) S.tx[i] = draft; else S.tx.push(draft); }
   else { draft.id = uid(); S.tx.push(draft); }
   learn(draft); save();
   const label = `${catName(draft.cat)}${draft.sub ? ' · ' + subName(draft.cat, draft.sub) : ''}`;
   if (draftOpts.incoming && queue.length) { toast(`저장 · ${label}`); nextInQueue(); render(); return; }
-  closeSheet(); render(); toast(`저장했어요 · ${label} ${won(draft.amt)}`);
+  closeSheet(); render(); toast(parts.length ? `${parts.length + 1}개로 나눠 저장했어요` : `저장했어요 · ${label} ${won(draft.amt)}`);
 }
 
 // 밀린 결제 한꺼번에: 추천(카테고리)과 금액이 있는 건 저장, 없는 건만 하나씩 다시 묻기
