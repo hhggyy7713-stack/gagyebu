@@ -248,6 +248,15 @@ table.t td{padding:8px 4px;border-top:1px solid var(--line);text-align:right;fon
 .amt-in:focus-within{border-color:var(--accent)}
 .amt-in input{border:0;background:transparent;font-size:32px;font-weight:800;letter-spacing:-.02em;width:100%;min-width:0;padding:0;outline:none;font-variant-numeric:tabular-nums}
 .amt-in span{font-size:20px;font-weight:700;color:var(--ink-2)}
+.calc{display:flex;gap:6px;align-items:center;margin:-4px 0 12px}
+.calc .res{flex:1;min-width:0;font-size:15px;font-weight:700;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.calc button{flex:none;width:44px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-size:20px;font-weight:700;line-height:1;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.calc button:active{background:var(--line)}
+.calc .eq{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.pi-list{display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto}
+.pi-row{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);font-size:15px}
+.pi-row input{width:20px;height:20px;accent-color:var(--accent);flex:none}
+.pi-row small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .fld{width:100%;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);padding:0 12px;font-size:16px;min-width:0}
 textarea.fld{height:auto;padding:10px 12px;min-height:92px;resize:vertical}
 select.fld{appearance:none;-webkit-appearance:none}
@@ -337,6 +346,7 @@ const DEFAULT_CATS = [
   ['sub', '구독', ['영상', '음악', '클라우드·앱', '멤버십']],
   ['edu', '교육', ['도서', '강의']],
   ['gift', '경조사·선물', ['경조사비', '선물']],
+  ['fin', '이체·금융', ['송금', '대출 상환', '저축·투자', '수수료·이자']],
   ['etc', '기타', ['기타']],
 ];
 // [키워드, 카테고리, 세부항목 index]
@@ -359,6 +369,7 @@ const DICT = [
   ['APPLE.COM', 'sub', 2], ['ICLOUD', 'sub', 2], ['GOOGLE', 'sub', 2], ['구글', 'sub', 2], ['노션', 'sub', 2], ['NOTION', 'sub', 2], ['OPENAI', 'sub', 2], ['CHATGPT', 'sub', 2], ['ANTHROPIC', 'sub', 2], ['CLAUDE', 'sub', 2], ['드롭박스', 'sub', 2], ['MICROSOFT', 'sub', 2], ['ADOBE', 'sub', 2], ['밀리의서재', 'sub', 2],
   ['쿠팡와우', 'sub', 3], ['와우멤버십', 'sub', 3], ['네이버플러스', 'sub', 3], ['배민클럽', 'sub', 3], ['유니버스클럽', 'sub', 3],
   ['교보문고', 'edu', 0], ['영풍문고', 'edu', 0], ['예스24', 'edu', 0], ['YES24', 'edu', 0], ['알라딘', 'edu', 0], ['서점', 'edu', 0], ['클래스101', 'edu', 1], ['인프런', 'edu', 1], ['패스트캠퍼스', 'edu', 1], ['학원', 'edu', 1],
+  ['대출', 'fin', 1], ['상환', 'fin', 1], ['원리금', 'fin', 1], ['할부금', 'fin', 1], ['적금', 'fin', 2], ['청약', 'fin', 2], ['증권', 'fin', 2], ['수수료', 'fin', 3], ['이자', 'fin', 3], ['송금', 'fin', 0],
   ['꽃', 'gift', 1], ['카카오선물', 'gift', 1], ['선물하기', 'gift', 1], ['예식', 'gift', 0], ['장례', 'gift', 0],
 ].sort((a, b) => b[0].length - a[0].length);
 
@@ -379,6 +390,8 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e
 let S = load();
 let firstRun = false;
 if (!S) { S = blankState(); firstRun = true; }
+// 이체·금융 카테고리가 없던 예전 데이터에 추가
+if (!S.cats.some(c => c.id === 'fin')) { const i = S.cats.findIndex(c => c.id === 'etc'); S.cats.splice(i < 0 ? S.cats.length : i, 0, { id: 'fin', name: '이체·금융', budget: 0, subs: ['송금', '대출 상환', '저축·투자', '수수료·이자'].map((n, k) => ({ id: 'fin_' + k, name: n })) }); }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { }
 
 const catById = id => S.cats.find(c => c.id === id);
@@ -417,6 +430,22 @@ const CARD_NAMES = PAY_NAMES + '|KB국민|국민|신한|삼성|현대|롯데|하
 const CARD_RE = new RegExp('(' + CARD_NAMES + ')\\s*(체크카드|체크|카드|은행)?');
 // '결제'가 들어 있어도 실제 결제가 아닌 알림 (예정·안내·실패·광고)
 const NOT_PAY_RE = /결제\s*(?:예정|대금|예약)|결제일(?!시)|청구|명세서|납부|승인\s*거절|거절|결제\s*실패|실패했|잔액\s*부족|한도\s*초과|\(광고\)|광고|이벤트|쿠폰\s*받|최대\s*[\d,]+\s*원|할인\s*받|결제수단\s*(?:등록|변경)|비밀번호|인증번호/;
+// 금액 여러 개 중 결제 금액 고르기: 캐시백·적립·할인·포인트 금액은 빼요
+const BONUS_RE = /캐시백|적립|포인트|할인|혜택|리워드|페이백|환급|돌려|마일리지|머니\s*받|쿠폰|절약|아꼈/;
+function pickAmount(body) {
+  const list = [];
+  body.replace(/([\d][\d,]{0,14})\s*원/g, (m0, n, off) => { list.push({ n: num(n), off, end: off + m0.length }); return m0; });
+  list.forEach((a, i) => {
+    const prevEnd = i ? list[i - 1].end : 0, nextOff = i + 1 < list.length ? list[i + 1].off : body.length;
+    const before = body.slice(Math.max(prevEnd, a.off - 8), a.off).split(/[·|,()\[\]]/).pop();
+    const after = body.slice(a.end, Math.min(nextOff, a.end + 6)).split(/[·|,()\[\]]/)[0];
+    a.bonus = BONUS_RE.test(before) || BONUS_RE.test(after.replace(/^(?:이|을|를|가)/, ''));
+    a.pay = /결제|승인|사용|출금|이체|보냈|송금|금액/.test(before + after);
+  });
+  const real = list.filter(a => !a.bonus && a.n > 0);
+  if (!real.length) return { amt: 0, bonusOnly: list.length > 0 };
+  return { amt: (real.find(a => a.pay) || real[0]).n };
+}
 function parseMsg(raw) {
   const r = { raw, src: 'sms', amt: null, merchant: '', card: '', inst: 0, cancel: false, date: fmtDT(new Date()), memo: '' };
   let t = String(raw || '').replace(/\r/g, '').trim();
@@ -451,8 +480,14 @@ function parseMsg(raw) {
   const cm = flat.match(CARD_RE);
   if (cm) r.card = /페이|Pay|PAYCO/i.test(cm[1]) ? cm[1] : cm[1] + (cm[2] && /체크/.test(cm[2]) ? '체크' : cm[2] === '은행' ? '은행' : '카드');
   const body = flat.replace(/(누적|잔액|한도|잔여|사용가능|가용)[^0-9]{0,6}-?[\d,]+\s*원?/g, ' ');
-  const m = body.match(/(?:₩|KRW|원화)\s*([\d,]+)/) || body.match(/([\d][\d,]{0,14})\s*원/) || body.match(/(?:출금|결제|사용|이체)\s*([\d,]{3,})/);
+  const m = body.match(/(?:₩|KRW|원화)\s*([\d,]+)/);
   if (m) r.amt = num(m[1]);
+  else {
+    const pk = pickAmount(body);
+    if (pk.amt) r.amt = pk.amt;
+    else if (pk.bonusOnly) r.skip = true; // 캐시백·적립만 알려 주는 알림
+    else { const m2 = body.match(/(?:출금|결제|사용|이체)\s*([\d,]{3,})/); if (m2) r.amt = num(m2[1]); }
+  }
   const fx = flat.match(/(USD|US\$|EUR|JPY|CNY|GBP|\$|€|¥)\s*([\d,]+(?:\.\d+)?)/);
   if (fx && !/원/.test(body)) { r.amt = null; r.memo = `해외결제 ${fx[1]} ${fx[2]}`; }
   const im = flat.match(/(\d{1,2})\s*개월/); r.inst = im ? +im[1] : 0;
@@ -467,6 +502,14 @@ function parseMsg(raw) {
     if (tm) { const d = new Date(now); d.setHours(+tm[1], +tm[2], 0, 0); r.date = fmtDT(d); }
   }
   if (!r.amt && !r.memo) r.skip = true;
+  // 입금·받은 돈은 지출이 아니에요
+  if (/입금|받았어요|들어왔|님이\s*\S*\s*[\d,]+\s*원(?:을)?\s*보냈/.test(flat) && !/출금|결제|승인|에게|께\s|보냈어요(?!.*님이)/.test(flat.replace(/님이\s*\S*\s*[\d,]+\s*원(?:을)?\s*보냈어요/, ''))) r.skip = true;
+  // 내 계좌끼리 옮긴 돈은 건너뛰어요
+  if (/내\s*(?:\S+\s*){0,2}(?:계좌|통장|저금통|모으기)(?:으로|로)/.test(flat)) r.skip = true;
+  // 송금·이체: "홍길동님에게 50,000원 보냈어요", "홍길동 출금 50,000"
+  const tf = flat.match(/([가-힣A-Za-z0-9*]{1,20}?)\s*님?\s*(?:에게|께)\s*(?:[\d,]+\s*원(?:을)?\s*)?(?:보냈|송금|이체)/);
+  if (tf && !/^(?:내|나)$/.test(tf[1])) { r.merchant = tf[1]; r.kind = 'transfer'; return r; }
+  if (/출금|이체|송금|자동이체/.test(flat) && !/결제|승인|사용/.test(flat)) r.kind = 'transfer';
   // 사용처 1: 앱 알림 문장형 ("배달의민족에서 12,500원 결제했어요", "가맹점: 배달의민족")
   const lab = flat.match(/(?:가맹점|사용처|결제처|상호|이용처)\s*[:：]?\s*([^|·\n,]+?)(?=\s*(?:\||·|,|$|[\d][\d,]*\s*원|\d{1,2}[\/.]\d{1,2}|\d{1,2}:\d{2}))/);
   const atRe = /(?:^|[\s|·\]:])([^\s|·\]:][^|·\]:]{0,30}?)\s*에서\s*(?:[\d][\d,]*\s*원|결제|사용|승인)/;
@@ -484,15 +527,17 @@ function parseMsg(raw) {
     .replace(/(?:₩|KRW|원화)\s*[\d,]+/g, ' ').replace(/[\d][\d,]*\s*원/g, ' ')
     .replace(/(USD|US\$|EUR|JPY|CNY|GBP|\$|€|¥)\s*[\d,.]+/g, ' ')
     .replace(/일시불|\d{1,2}\s*개월|할부|신용|해외|국내/g, ' ')
+    .replace(/(?:캐시백|적립|포인트|할인|혜택|리워드|페이백)\S*/g, ' ')
     .replace(/\d{1,2}[\/.\-]\d{1,2}(\s*\(?[월화수목금토일]\)?)?/g, ' ').replace(/\d{1,2}:\d{2}(:\d{2})?/g, ' ')
     .replace(/[()|·:]/g, ' ')
     .replace(/(?:결제|승인|사용|출금)\s*(?:완료|했어요|했습니다|되었어요|되었습니다|됐어요|하셨습니다|알림|내역)?|(?:을|를)\s*(?=\s|$)|완료|알림|고객님|회원님/g, ' ');
   const tokens = s.split(/\s+/).filter(w => w && !/^(승인|취소|승인취소|결제|사용|님|체크|카드|체크카드|출금|입금|이체|금액|결제금액|이용금액|[\d,*\-.:\/]+)$/.test(w))
     .filter(w => !/(?:습니다|어요|에요|세요|해요|돼요|다)\.?$|^(?:주문하신|주문|상품의?|가|이|은|는|의|님의|고객님의|정상|처리)$/.test(w));
-  r.merchant = tokens.join(' ').trim() || (r.card && /페이|Pay|PAYCO/i.test(r.card) ? r.card + ' 결제' : '결제');
+  r.merchant = tokens.join(' ').trim() || (r.card && /페이|Pay|PAYCO/i.test(r.card) ? r.card + ' 결제' : r.kind === 'transfer' ? '이체' : '결제');
   return r;
 }
 
+const sugOf = p => suggest(p.merchant) || (p.kind === 'transfer' && catById('fin') ? { cat: 'fin', sub: 'fin_0', why: '이체' } : null);
 function suggest(merchant) {
   const k = mkey(merchant);
   if (!k) return null;
@@ -535,14 +580,14 @@ function ingest(raw) {
     const q = S.tx.find(x => near(x) && x.src === 'quick');
     if (q) {
       q.merchant = p.merchant; q.card = q.card || p.card; q.src = p.src;
-      if (!q.cat) { const g = suggest(p.merchant); if (g) { q.cat = g.cat; q.sub = g.sub; q.why = g.why; } }
+      if (!q.cat) { const g = sugOf(p); if (g) { q.cat = g.cat; q.sub = g.sub; q.why = g.why; } }
       ingest.dups = (ingest.dups || 0) + 1; return null;
     }
   }
   const dup = S.tx.find(x => x.src !== 'fixed' && x.amt === p.amt * sign && Math.abs(parseDT(x.date) - pd) <= 5 * 6e4 &&
     (mkey(x.merchant) === pk || (pk.length >= 2 && mkey(x.merchant).includes(pk)) || (mkey(x.merchant).length >= 2 && pk.includes(mkey(x.merchant))) || x.merchant === '결제' || p.merchant === '결제'));
   if (dup) { if ((!dup.card || dup.card === '토스카드') && p.card) dup.card = p.card; ingest.dups = (ingest.dups || 0) + 1; return null; }
-  const sg = suggest(p.merchant);
+  const sg = sugOf(p);
   const t = { id: uid(), date: p.date, amt: (p.amt || 0) * (p.cancel ? -1 : 1), merchant: p.merchant, title: p.title || '', card: p.card, inst: p.inst || 0, memo: p.memo || '',
     cat: sg ? sg.cat : null, sub: sg ? sg.sub : null, why: sg ? sg.why : '', fixedId: sg ? sg.fixedId || null : null, src: p.src, confirmed: false, needAmt: !p.amt };
   if (p.cancel) {
@@ -559,6 +604,11 @@ function handleHash() {
   let payload = null;
   if (h.startsWith('#add=')) payload = h.slice(5);
   else if (h.startsWith('#q=')) payload = h.slice(3);
+  else if (h.startsWith('#paste=')) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { }
+    let tx_; try { tx_ = decodeURIComponent(h.slice(7)); } catch (e) { tx_ = h.slice(7); }
+    setTimeout(() => openPasteImport(tx_), 50); return true;
+  }
   else return false;
   autoCloseTab = h.startsWith('#add=');
   try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { }
@@ -886,6 +936,8 @@ function act(a, el) {
   else if (a === 'sample') { loadSample(); render(); }
   else if (a === 'goSet') setView('set');
   else if (a === 'goFixed') setView('fixed');
+  else if (a === 'paste') openPasteImport();
+  else if (a === 'loan') { openFixed(null, 'fixed', { name: '대출 상환', amt: 0, day: new Date().getDate(), cat: catById('fin') ? 'fin' : 'house', sub: catById('fin') ? 'fin_1' : null }); const au = $('#fAuto'); if (au) au.checked = true; }
   else if (a === 'add') openEditor(null);
   else if (a === 'income') openIncome(cur);
   else if (a === 'pending') { queue = S.tx.filter(t => !t.confirmed).sort((x, y) => x.date < y.date ? 1 : -1).map(t => t.id); nextInQueue(); }
@@ -1123,7 +1175,20 @@ function vSet() {
 동작: '가계부 기록' 단축어를 실행하고, 받은 알림을 입력으로 넘겨 줘.`;
   const isLocal = /^(localhost|127\.|\[::1\])/.test(location.hostname) || location.protocol === 'file:';
   const lb = S.settings.lastBackup ? Math.floor((Date.now() - S.settings.lastBackup) / 864e5) : null;
-  let h = `<section class="card"><h2>빠른 입력 · 잠금화면 버튼</h2>
+  const P5T = `자동화를 만들어 줘.
+조건: 토스, 그리고 내가 쓰는 은행 앱에서 온 알림의 제목이나 부제나 메시지에 '출금'이나 '보냈어요'나 '이체'가 들어 있을 때.
+실행: 묻지 말고 즉시 실행, 실행 시 알림은 끄기.
+동작: '가계부 기록' 단축어를 실행하고, 받은 알림을 입력으로 넘겨 줘.`;
+  let h = `<section class="card"><h2>알림이 안 오는 돈 챙기기</h2>
+    <p class="ink2" style="margin:0 0 12px;font-size:14px">계좌이체, 대출 상환, 잠금 중 놓친 결제처럼 알림으로 안 들어온 돈을 넣는 방법이에요.</p>
+    <ol class="steps">
+      <li><b>빠진 결제 찾기</b>: 일주일에 한 번, 토스·은행 거래내역을 캡처 → 사진 앱에서 글자 인식으로 <b>모두 복사</b> → 여기 붙여넣기. 가계부에 없는 것만 골라 보여 줘요.<br><button class="btn sm pri" data-act="paste" style="margin-top:8px">빠진 결제 찾기</button></li>
+      <li><b>대출 상환·자동이체</b>: 고정비로 넣고 <b>자동 기록</b>을 켜 두면, 알림이 없어도 매달 그날 지출로 들어가요. 이자가 달마다 다르면 들어온 뒤 금액만 고치세요.<br><button class="btn sm" data-act="loan" style="margin-top:8px">대출 상환 고정비로 넣기</button></li>
+      <li><b>이체 알림도 자동으로</b>: 알림이 오는 이체라면, 결제 자동화와 똑같은 자동화를 조건만 <b>출금</b>, <b>보냈어요</b>, <b>이체</b>로 하나 더 만들어요. 받은 돈(입금)과 내 계좌끼리 옮긴 돈은 앱이 알아서 건너뛰어요.
+        <div class="row" style="justify-content:flex-end;margin:8px 0 6px"><button class="btn sm" data-copy="p5">자동화 문구 복사</button></div><div class="code" id="p5" style="white-space:pre-wrap;word-break:break-all;font-size:12.5px">${esc(P5T)}</div></li>
+    </ol>
+  </section>
+  <section class="card"><h2>빠른 입력 · 잠금화면 버튼</h2>
     <p class="ink2" style="margin:0 0 10px;font-size:14px">알림을 놓쳤거나 폰이 잠겨 있을 때, 금액과 내용만 적어 두는 단축어예요. 사파리를 열지 않아서 몇 초면 끝나고, 나중에 <b>가계부</b> 아이콘을 열 때 들어와요. 같은 결제의 알림이 함께 들어오면 하나로 합쳐지고, 적은 내용이 이름으로 보여요.</p>
     <a class="btn sm pri" href="shortcuts/quick.shortcut" download="가계부 빠른 입력.shortcut">③ 가계부 빠른 입력 받기</a>
     <details class="g" style="margin-top:12px"><summary>잠금화면·제어 센터·위젯에 버튼 두기</summary><div><ol class="steps">
@@ -1211,7 +1276,7 @@ bind.set = v => {
       cat.subs = cat.subs.filter(s => s.id !== rm.dataset.rmsub); S.tx.forEach(t => { if (t.sub === rm.dataset.rmsub) t.sub = null; }); save(); render();
     }
   });
-  $('#tparse').onclick = () => { const p = parseMsg($('#tmsg').value); const sg = p && suggest(p.merchant); $('#tres').innerHTML = p && p.skip ? '<span class="pill warn">결제 내역이 아닌 알림으로 보여서 건너뛰어요</span>' : p ? `<span class="pill acc">금액 ${p.amt ? won(p.amt) : '못 찾음'}</span><span class="pill">사용처 ${esc(p.merchant)}</span><span class="pill">${esc(p.card || '카드 미확인')}</span><span class="pill">${p.date.replace('T', ' ')}</span>${p.cancel ? '<span class="pill good">취소</span>' : ''}${sg ? `<span class="pill">추천 ${esc(catName(sg.cat))} · ${esc(subName(sg.cat, sg.sub))}</span>` : '<span class="pill warn">추천 없음</span>'}` : '내용이 비어 있어요'; };
+  $('#tparse').onclick = () => { const p = parseMsg($('#tmsg').value); const sg = p && sugOf(p); $('#tres').innerHTML = p && p.skip ? '<span class="pill warn">결제 내역이 아닌 알림으로 보여서 건너뛰어요</span>' : p ? `<span class="pill acc">금액 ${p.amt ? won(p.amt) : '못 찾음'}</span><span class="pill">사용처 ${esc(p.merchant)}</span><span class="pill">${esc(p.card || '카드 미확인')}</span><span class="pill">${p.date.replace('T', ' ')}</span>${p.cancel ? '<span class="pill good">취소</span>' : ''}${sg ? `<span class="pill">추천 ${esc(catName(sg.cat))} · ${esc(subName(sg.cat, sg.sub))}</span>` : '<span class="pill warn">추천 없음</span>'}` : '내용이 비어 있어요'; };
   $('#tadd').onclick = () => { ingest.skipped = 0; ingest.dups = 0; const t = ingest($('#tmsg').value); if (!t) { toast(ingest.skipped ? '결제 내역이 아닌 알림으로 보여요' : '이미 기록된 결제예요'); return; } save(); openEditor(t, { incoming: true, left: 0 }); };
   $('#sBud').onchange = e => { S.settings.budget = num(e.target.value); e.target.value = S.settings.budget ? comma(S.settings.budget) : ''; save(); toast('예산을 저장했어요'); };
   $('#sStart').onchange = e => { S.settings.monthStart = +e.target.value; cur = nowKey(); save(); toast(`한 달을 매달 ${e.target.value}일부터 계산해요`); };
@@ -1248,6 +1313,112 @@ function openSheet(html) { clearTimeout(closeTimer); $('#sheet').innerHTML = `<d
 function closeSheet() { $('#sheetWrap').hidden = true; document.body.style.overflow = ''; if (autoCloseTab) scheduleTabClose(); }
 $('#backdrop').onclick = () => { closeSheet(); render(); };
 
+/* ───────────── 금액 계산기 (12,000+3,500, 45,000÷3) ───────────── */
+function calcEval(str) {
+  const tk = String(str || '').replace(/,/g, '').replace(/[−–]/g, '-').replace(/[×xX*]/g, '*').replace(/[÷\/]/g, '/').replace(/[+\-*\/\s]+$/, '').match(/\d+|[+\-*\/]/g) || [];
+  let total = 0, term = null, sign = 1, op = null;
+  for (const t of tk) {
+    if (/\d/.test(t)) { const n = +t; term = term === null ? n : op === '*' ? term * n : op === '/' ? (n ? term / n : term) : n; op = null; }
+    else if (t === '*' || t === '/') op = t;
+    else { if (term !== null) total += sign * term; term = null; op = null; sign = t === '-' ? -1 : 1; }
+  }
+  if (term !== null) total += sign * term;
+  return Math.max(0, Math.round(total));
+}
+const hasOp = v => /[+−×÷\-*\/]/.test(String(v).replace(/^[−\-]/, ''));
+function fmtExpr(v) {
+  return String(v || '').replace(/,/g, '').replace(/[xX*]/g, '×').replace(/\//g, '÷').replace(/[\-–]/g, '−').replace(/[^\d+−×÷]/g, '')
+    .replace(/^[+×÷]+/, '').replace(/[+−×÷]{2,}/g, m => m.slice(-1)).replace(/\d+/g, n => comma(+n));
+}
+function attachCalc(inp, pre) {
+  const res = $('#' + pre + 'Res'), bar = $('#' + pre + 'Calc');
+  const show = () => { res.textContent = hasOp(inp.value) && /\d$/.test(inp.value) ? '= ' + comma(calcEval(inp.value)) + '원' : ''; };
+  const fin = () => { if (hasOp(inp.value)) { const n = calcEval(inp.value); inp.value = n ? comma(n) : ''; } show(); };
+  inp.oninput = () => { inp.value = fmtExpr(inp.value); show(); };
+  inp.onblur = () => { if (/\d$/.test(inp.value)) fin(); };
+  inp.onkeydown = e => { if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); fin(); } };
+  // 버튼을 눌러도 키보드가 내려가지 않게
+  bar.onpointerdown = e => { if (e.target.closest('[data-op]')) e.preventDefault(); };
+  bar.onmousedown = e => { if (e.target.closest('[data-op]')) e.preventDefault(); };
+  bar.onclick = e => {
+    const b = e.target.closest('[data-op]'); if (!b) return;
+    const o = b.dataset.op;
+    if (o === '=') fin();
+    else { const v = inp.value.replace(/[+−×÷]$/, ''); if (v) inp.value = v + o; show(); }
+    inp.focus(); const L = inp.value.length; try { inp.setSelectionRange(L, L); } catch (er) { }
+  };
+}
+
+/* ───────────── 은행·토스 내역 붙여넣기 (캡처 글자 인식 포함) ───────────── */
+function parseStatement(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const now = new Date(), out = [];
+  const AMT = /([+\-−])?\s*(\d[\d,]*)\s*원/;
+  const anyMinus = lines.some(l => /[\-−]\s*\d[\d,]*\s*원/.test(l));
+  let day = null, name = null, time = null, lastAmt = false;
+  for (const l of lines) {
+    const dm = l.match(/^(?:(\d{4})\s*[.\-\/년]\s*)?(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})\s*일?\.?\s*(?:\(?[월화수목금토일](?:요일)?\)?)?$/);
+    if (dm) { day = new Date(dm[1] ? +dm[1] : now.getFullYear(), +dm[2] - 1, +dm[3]); if (!dm[1] && day - now > 2 * 864e5) day.setFullYear(day.getFullYear() - 1); name = null; lastAmt = false; continue; }
+    if (/^(?:오늘|어제)$/.test(l)) { day = new Date(now); day.setHours(0, 0, 0, 0); if (l === '어제') day.setDate(day.getDate() - 1); continue; }
+    const tm = l.match(/(?:^|\s)(\d{1,2}):(\d{2})(?!\d)/);
+    const am = l.match(AMT);
+    if (!am) {
+      if (tm && l.replace(tm[0], '').replace(/[|·\s]|체크|카드|일시불|이체|출금|결제/g, '').length < 3) { time = [+tm[1], +tm[2]]; continue; }
+      if (/^(?:잔액|전체|입금|출금|내역|검색|필터|최신순|이번\s*달|지난\s*달|\d+월)/.test(l) || l.length > 40) continue;
+      name = l; lastAmt = false; continue;
+    }
+    // 금액 줄
+    const before = l.slice(0, am.index).replace(/\d{1,2}:\d{2}/, '').replace(/[|·]/g, ' ').trim();
+    const isBal = /잔액|남은|누적/.test(l) || (lastAmt && !am[1] && !before);
+    lastAmt = true;
+    if (isBal) continue;
+    if (tm) time = [+tm[1], +tm[2]];
+    const minus = am[1] === '-' || am[1] === '−';
+    if (anyMinus ? !minus : am[1] === '+') { name = null; time = null; continue; }
+    const amt = num(am[2]); const mer = (before.length >= 2 && !/^[\d\s,.:]+$/.test(before) ? before : name) || '';
+    if (!amt || !mer) { name = null; time = null; continue; }
+    const d = new Date(day || now); if (time) d.setHours(time[0], time[1], 0, 0); else if (day) d.setHours(12, 0, 0, 0);
+    out.push({ date: fmtDT(d), amt, merchant: mer.replace(/^[-–·|]\s*/, ''), timed: !!time });
+    name = null; time = null;
+  }
+  return out.map(c => {
+    const cd = parseDT(c.date), win = c.timed ? 90 * 6e4 : 36 * 36e5;
+    c.exists = S.tx.some(x => Math.abs(x.amt) === c.amt && Math.abs(parseDT(x.date) - cd) <= win);
+    return c;
+  });
+}
+function openPasteImport(pre = '') {
+  openSheet(`<div class="sh-head"><span class="k">빠진 결제 찾기</span><button class="x" id="piX" aria-label="닫기">✕</button></div>
+    <p class="ink2" style="margin:0 0 10px;font-size:14px">토스·은행 앱의 거래내역 화면을 캡처한 뒤, 사진 앱에서 캡처를 열고 글자 인식 버튼(텍스트 아이콘)을 눌러 <b>모두 복사</b>해 여기에 붙여 넣으세요. 가계부에 없는 것만 골라 보여 줘요.</p>
+    <textarea class="fld" id="piText" style="min-height:120px" placeholder="12월 3일&#10;스타벅스 성수점&#10;-5,000원&#10;홍길동&#10;-50,000원">${esc(pre)}</textarea>
+    <div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="piPaste">클립보드에서 붙여넣기</button><button class="btn sm pri" id="piFind">찾기</button></div>
+    <div id="piRes"></div>`);
+  $('#piX').onclick = () => { closeSheet(); render(); };
+  $('#piPaste').onclick = async () => { try { const t = await navigator.clipboard.readText(); if (t) { $('#piText').value = t; $('#piFind').click(); } } catch (e) { toast('글 상자를 길게 눌러 붙여넣기 해 주세요'); } };
+  let cands = [];
+  $('#piFind').onclick = () => {
+    cands = parseStatement($('#piText').value);
+    const box = $('#piRes');
+    if (!cands.length) { box.innerHTML = '<div class="hint" style="margin-top:12px">금액을 찾지 못했어요. 거래 이름과 "-5,000원" 같은 금액이 줄마다 들어 있는지 확인해 주세요.</div>'; return; }
+    const fresh = cands.filter(c => !c.exists).length;
+    box.innerHTML = `<div class="sec-t"><span>${cands.length}건 중 새로 보이는 것 ${fresh}건</span><span>체크한 것만 넣어요</span></div>
+      <div class="pi-list">${cands.map((c, i) => `<label class="pi-row"><input type="checkbox" data-pi="${i}" ${c.exists ? '' : 'checked'}><span class="grow"><b>${esc(c.merchant)}</b><small>${c.date.slice(5, c.timed ? 16 : 10).replace('T', ' ').replace('-', '.')}${c.exists ? ' · 이미 있어요' : ''}</small></span><b class="num">${comma(c.amt)}원</b></label>`).join('')}</div>
+      <button class="btn pri" id="piAdd" style="width:100%;margin-top:12px">선택한 결제 넣기</button>`;
+    $('#piAdd').onclick = () => {
+      const pick = [...box.querySelectorAll('[data-pi]:checked')].map(x => cands[+x.dataset.pi]);
+      if (!pick.length) { toast('넣을 결제를 골라 주세요'); return; }
+      const added = pick.map(c => {
+        const p = { merchant: c.merchant, kind: /님$|^[가-힣]{2,4}$/.test(c.merchant) ? 'transfer' : '' }; const sg = sugOf(p);
+        const t = { id: uid(), date: c.date, amt: c.amt, merchant: c.merchant, title: '', card: '', inst: 0, memo: '', cat: sg ? sg.cat : null, sub: sg ? sg.sub : null, why: sg ? sg.why : '', fixedId: sg ? sg.fixedId || null : null, src: 'paste', confirmed: false };
+        S.tx.push(t); return t;
+      });
+      save(); closeSheet(); toast(`${added.length}건을 넣었어요. 카테고리를 확인해 주세요`);
+      queue = added.map(t => t.id); nextInQueue(); render();
+    };
+  };
+  if (pre) $('#piFind').click();
+}
+
 let draft = null, draftOpts = {};
 function openEditor(t, opts = {}) {
   draftOpts = opts;
@@ -1256,7 +1427,7 @@ function openEditor(t, opts = {}) {
   const kicker = inc ? `결제 알림에서 가져왔어요${opts.left ? ` · ${opts.left}건 더` : ''}` : isNew ? '직접 입력' : '내역 수정';
   openSheet(`<div class="sh-head"><span class="k">${kicker}</span><button class="x" id="edX" aria-label="닫기">✕</button></div>
     ${inc && opts.left ? `<button class="btn sm" id="edAll" style="width:100%;margin:-4px 0 12px">추천대로 ${opts.left + 1}건 모두 저장</button>` : ''}
-    <div class="amt-in"><input id="edAmt" inputmode="numeric" placeholder="0" value="${draft.amt ? comma(Math.abs(draft.amt)) : ''}" aria-label="금액"><span>원</span></div>
+    <div class="amt-in"><input id="edAmt" inputmode="numeric" autocomplete="off" placeholder="0" value="${draft.amt ? comma(Math.abs(draft.amt)) : ''}" aria-label="금액"><span>원</span></div><div class="calc" id="edCalc" aria-label="계산기"><span class="res num" id="edRes"></span><button type="button" data-op="+" aria-label="더하기">+</button><button type="button" data-op="−" aria-label="빼기">−</button><button type="button" data-op="×" aria-label="곱하기">×</button><button type="button" data-op="÷" aria-label="나누기">÷</button><button type="button" data-op="=" class="eq" aria-label="계산">=</button></div>
     <div class="fgrid"><input class="fld" id="edMer" placeholder="사용처" value="${esc(draft.merchant)}" aria-label="사용처"><input class="fld" id="edDate" type="datetime-local" value="${esc(draft.date)}" aria-label="날짜와 시간"></div>
     <input class="fld" id="edTitle" placeholder="내용 적기 (예: 팀 점심, 생일선물)" value="${esc(draft.title || '')}" aria-label="내용" style="width:100%;margin-top:8px">
     <div class="meta">${draft.card ? `<span class="pill">${esc(draft.card)}</span>` : ''}${draft.inst > 1 ? `<span class="pill">${draft.inst}개월 할부</span>` : ''}${draft.amt < 0 ? '<span class="pill good">승인취소</span>' : ''}${draft.memo && /해외/.test(draft.memo) ? `<span class="pill warn">${esc(draft.memo)}</span>` : ''}${draft.why && !draft.confirmed ? `<span class="pill acc">추천: ${esc(draft.why)}</span>` : ''}${draft.fixedId ? `<span class="pill acc">${esc((S.fixed.find(f => f.id === draft.fixedId) || {}).name || '')} 연결</span>` : ''}</div>
@@ -1266,7 +1437,7 @@ function openEditor(t, opts = {}) {
     <div id="edDelC"></div>`);
   drawChips();
   const amt = $('#edAmt');
-  amt.oninput = () => { const n = num(amt.value); amt.value = n ? comma(n) : ''; };
+  attachCalc(amt, 'ed');
   if (isNew || draft.needAmt) setTimeout(() => amt.focus(), 60);
   $('#edX').onclick = () => { closeSheet(); render(); };
   $('#edSave').onclick = commit;
@@ -1289,7 +1460,7 @@ function drawChips() {
   };
 }
 function readDraft() {
-  const a = num($('#edAmt').value); draft.amt = draft.amt < 0 ? -a : a;
+  const a = calcEval($('#edAmt').value); draft.amt = draft.amt < 0 ? -a : a;
   draft.merchant = $('#edMer').value.trim(); draft.title = $('#edTitle').value.trim(); draft.date = $('#edDate').value || draft.date;
   const memo = $('#edMemo').value.trim(); draft.memo = memo || (draft.memo && /해외|승인취소/.test(draft.memo) ? draft.memo : '');
 }
@@ -1349,7 +1520,7 @@ function openFixed(f, kind = 'fixed', pre) {
   const c = catById(fdraft.cat);
   openSheet(`<div class="sh-head"><span class="k">${f ? '수정' : '새 항목'}</span><button class="x" id="fX" aria-label="닫기">✕</button></div>
     <div class="seg-ctl" style="margin-bottom:12px"><button data-kind="fixed" class="${fdraft.kind !== 'sub' ? 'on' : ''}">고정비</button><button data-kind="sub" class="${fdraft.kind === 'sub' ? 'on' : ''}">구독</button></div>
-    <div class="amt-in"><input id="fAmt" inputmode="numeric" placeholder="0" value="${fdraft.amt ? comma(fdraft.amt) : ''}" aria-label="금액"><span>원</span></div>
+    <div class="amt-in"><input id="fAmt" inputmode="numeric" autocomplete="off" placeholder="0" value="${fdraft.amt ? comma(fdraft.amt) : ''}" aria-label="금액"><span>원</span></div><div class="calc" id="fCalc" aria-label="계산기"><span class="res num" id="fRes"></span><button type="button" data-op="+" aria-label="더하기">+</button><button type="button" data-op="−" aria-label="빼기">−</button><button type="button" data-op="×" aria-label="곱하기">×</button><button type="button" data-op="÷" aria-label="나누기">÷</button><button type="button" data-op="=" class="eq" aria-label="계산">=</button></div>
     <div class="fgrid"><input class="fld full" id="fName" placeholder="이름 (예: 넷플릭스)" value="${esc(fdraft.name)}">
       <select class="fld" id="fCycle"><option value="monthly" ${fdraft.cycle === 'monthly' ? 'selected' : ''}>매월</option><option value="yearly" ${fdraft.cycle === 'yearly' ? 'selected' : ''}>매년</option></select>
       <select class="fld" id="fDay">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${+fdraft.day === i + 1 ? 'selected' : ''}>${i + 1}일</option>`).join('')}</select>
@@ -1359,14 +1530,14 @@ function openFixed(f, kind = 'fixed', pre) {
     <label class="toggle"><span>자동 기록<div class="hint" style="margin:0">결제 문자가 오지 않는 자동이체용. 결제일에 지출로 기록해요.</div></span><input type="checkbox" id="fAuto" ${fdraft.auto ? 'checked' : ''}></label>
     ${f ? `<label class="toggle"><span>사용 중</span><input type="checkbox" id="fAct" ${fdraft.active ? 'checked' : ''}></label>` : ''}
     <div class="sheet-actions">${f ? '<button class="btn danger" id="fDel" style="flex:.6">삭제</button>' : ''}<button class="btn pri" id="fSave">저장</button></div>`);
-  const fa = $('#fAmt'); fa.oninput = () => { const n = num(fa.value); fa.value = n ? comma(n) : ''; };
+  const fa = $('#fAmt'); attachCalc(fa, 'f');
   $('#fCycle').onchange = e => { $('#fMonth').hidden = e.target.value !== 'yearly'; };
   $('#fX').onclick = () => { closeSheet(); render(); };
   $$('[data-kind]').forEach(b => b.onclick = () => { fdraft.kind = b.dataset.kind; $$('[data-kind]').forEach(x => x.classList.toggle('on', x === b)); if (fdraft.kind === 'sub' && !f) { fdraft.cat = 'sub'; fdraft.sub = null; drawFChips(); } });
   drawFChips();
   if ($('#fDel')) $('#fDel').onclick = () => { S.fixed = S.fixed.filter(x => x.id !== f.id); S.tx.forEach(t => { if (t.fixedId === f.id) t.fixedId = null; }); save(); closeSheet(); render(); toast('삭제했어요'); };
   $('#fSave').onclick = () => {
-    Object.assign(fdraft, { amt: num(fa.value), name: $('#fName').value.trim(), cycle: $('#fCycle').value, day: +$('#fDay').value, month: +$('#fMonth').value, keyword: $('#fKey').value.trim() || $('#fName').value.trim(), auto: $('#fAuto').checked });
+    Object.assign(fdraft, { amt: calcEval(fa.value), name: $('#fName').value.trim(), cycle: $('#fCycle').value, day: +$('#fDay').value, month: +$('#fMonth').value, keyword: $('#fKey').value.trim() || $('#fName').value.trim(), auto: $('#fAuto').checked });
     if ($('#fAct')) fdraft.active = $('#fAct').checked;
     if (!fdraft.name || !fdraft.amt) return toast('이름과 금액을 입력해 주세요');
     if (!fdraft.cat) return toast('카테고리를 골라 주세요');
